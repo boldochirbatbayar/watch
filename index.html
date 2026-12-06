@@ -466,6 +466,7 @@ body.theater .dock{background:#1b1626;border-color:#2e2640}
 .emos button{width:46px;height:46px;padding:0;border-radius:14px;font-size:20px;background:#ffffffe6;color:var(--text);border:2px solid var(--line);box-shadow:none}
 .h3wrap:fullscreen,.h3wrap:-webkit-full-screen,.h3wrap.pfs{width:100vw;height:100vh;border:0;border-radius:0;box-shadow:none;background:#000}
 .h3wrap.pfs{position:fixed;inset:0;z-index:400}
+#vmWrap{position:absolute;inset:0;background:#000}#vmWrap iframe{width:100%;height:100%;border:0}
 </style>
 </head>
 <body>
@@ -476,7 +477,7 @@ body.theater .dock{background:#1b1626;border-color:#2e2640}
     <span class="pill lv"><i>⭐</i><b id="lvTop">1</b></span>
     <span class="chip" id="chip">Not connected</span>
     <button class="ibtn ghost" id="snd" title="Message sounds">🔔</button><span id="themes"></span>
-    <span class="ver">v21</span>
+    <span class="ver">v22</span>
   </header>
 
   <!-- Step 0: lobby -->
@@ -515,8 +516,8 @@ body.theater .dock{background:#1b1626;border-color:#2e2640}
       </div>
       <ol class="steps">
         <li id="st1"><div class="dot">1</div><div class="t"><b>Connect</b><small id="st1t"></small></div></li>
-        <li id="st2"><div class="dot">2</div><div class="t"><b>Choose the video</b><small id="st2t"></small><div class="row" id="ytRow" hidden style="margin-top:8px"><input type="text" id="ytUrl" placeholder="Paste a YouTube link" autocomplete="off"><button id="ytGo">Load</button></div></div>
-          <label class="btn ghost">📁 Choose file<input id="file" type="file" accept="video/*"></label><button class="ghost" id="ytBtn">▶️ YouTube</button></li>
+        <li id="st2"><div class="dot">2</div><div class="t"><b>Choose the video</b><small id="st2t"></small><div class="row" id="ytRow" hidden style="margin-top:8px"><input type="text" id="ytUrl" placeholder="Paste a YouTube, Vimeo or direct video link" autocomplete="off"><button id="ytGo">Load</button></div></div>
+          <label class="btn ghost">📁 Choose file<input id="file" type="file" accept="video/*"></label><button class="ghost" id="ytBtn">🔗 Link</button></li>
         <li id="st3"><div class="dot">3</div><div class="t"><b>Ready? Start together</b><small id="st3t"></small></div>
           <button id="ready" disabled>I'm ready</button></li>
       </ol>
@@ -527,6 +528,7 @@ body.theater .dock{background:#1b1626;border-color:#2e2640}
     <div id="stage">
       <video id="v" playsinline controls></video>
       <div id="ytWrap" hidden><div id="ytp"></div></div>
+      <div id="vmWrap" hidden><div id="vmp"></div></div>
       <div id="empty"><span>🎬</span>Choose a video to begin.<br>You both need the same file.</div>
       <div id="fx"><div id="cm"></div><div id="cap"></div></div>
       <div id="count"></div>
@@ -876,7 +878,7 @@ function updatePills(){
   $('ytBtn').hidden=!isHost;if(!isHost)$('ytRow').hidden=true;
   var mism=me.file&&them.file&&me.file.size!==them.file.size;
   var s2=(me.file?'You: '+me.file.name:'You: no video yet')+' · '+(partner?(them.file?them.name+': video loaded':them.name+': no video yet'):'…');
-  if(!isHost&&!me.file&&partner)s2='If the host picks a YouTube video, it loads here by itself. '+s2;
+  if(!isHost&&!me.file&&partner)s2='If the host picks a video link, it loads here by itself. '+s2;
   if(vErr)s2='❌ '+vErr;
   if(mism)s2='⚠️ Your files look different — you both need the exact same file. '+s2;
   var t2=$('st2t');t2.textContent=s2;t2.className=(mism||vErr)?'warn':'';
@@ -910,7 +912,7 @@ function countdown(){
       setTimeout(function(){c.style.display='none'},500);
       ign();P.seek(0);P.rate(1);
       P.play().catch(function(){status('Tap play once so your browser allows playback.')});
-      if(mode==='yt')setTimeout(function(){if(P.paused()){toast('Tap ▶ on the video to start (your browser blocked auto-play)');status('Tap ▶ on the video to start')}},1800);
+      if(mode==='yt'||mode==='vm')setTimeout(function(){if(P.paused()){toast('Tap ▶ on the video to start (your browser blocked auto-play)');status('Tap ▶ on the video to start')}},1800);
       me.ready=false;them.ready=false;updatePills();
       document.body.classList.add('playing');
     }
@@ -965,11 +967,11 @@ v.addEventListener('loadedmetadata',function(){
   me.fileName=pending.name;vErr='';pending=null;
   $('empty').hidden=true;updatePills();send({type:'ready',ready:false,file:me.file});
 });
-v.addEventListener('error',function(){if(pending||v.dataset.url){fail(FMT_MSG)}});
+v.addEventListener('error',function(){if(pending||v.dataset.url){fail(linkMode?LINK_MSG:FMT_MSG)}});
 $('file').addEventListener('change',function(e){
   var f=e.target.files[0];if(!f)return;
   if(v.dataset.url){try{URL.revokeObjectURL(v.dataset.url)}catch(x){}}
-  mode='file';clearTimeout(ytTimer);$('ytWrap').hidden=true;v.style.display='';try{if(yt&&yt.pauseVideo)yt.pauseVideo()}catch(e){}
+  srcMode('file');linkMode=false;curSrc='';clearTimeout(ytTimer);
   me.file=null;me.ready=false;vErr='';pending=f;
   var em=$('empty');em.hidden=false;em.innerHTML='<span>⏳</span>Loading video…';
   var u=URL.createObjectURL(f);v.dataset.url=u;v.preload='auto';v.src=u;v.load();
@@ -980,20 +982,28 @@ setTimeout(function(){},0);
 
 /* ---------- player adapter (file or YouTube) ---------- */
 var mode='file',yt=null,ytReady=false,ytPend=null;
+var vmP=null,vmT=0,vmAt=0,vmPlaying=false,vmReadyF=false,curSrc='',linkMode=false;
 var P={
-  time:function(){return mode==='yt'?(yt&&yt.getCurrentTime?yt.getCurrentTime():0):v.currentTime},
-  paused:function(){if(mode==='yt'){if(!yt||!yt.getPlayerState)return true;var st=yt.getPlayerState();return st!==1&&st!==3}return v.paused},
-  seek:function(t){if(mode==='yt'){if(yt&&yt.seekTo)yt.seekTo(t,true)}else v.currentTime=t},
-  play:function(){if(mode==='yt'){if(yt&&yt.playVideo)yt.playVideo();return {catch:function(){}}}return v.play()},
-  pause:function(){if(mode==='yt'){if(yt&&yt.pauseVideo)yt.pauseVideo()}else v.pause()},
+  time:function(){if(mode==='vm')return vmT+(vmPlaying?(Date.now()-vmAt)/1000:0);return mode==='yt'?(yt&&yt.getCurrentTime?yt.getCurrentTime():0):v.currentTime},
+  paused:function(){if(mode==='vm')return !vmPlaying;if(mode==='yt'){if(!yt||!yt.getPlayerState)return true;var st=yt.getPlayerState();return st!==1&&st!==3}return v.paused},
+  seek:function(t){if(mode==='vm'){vmT=t;vmAt=Date.now();if(vmP&&vmReadyF)try{vmP.setCurrentTime(t).catch(function(){})}catch(e){}}else if(mode==='yt'){if(yt&&yt.seekTo)yt.seekTo(t,true)}else v.currentTime=t},
+  play:function(){if(mode==='vm'){if(vmP&&vmReadyF){try{return vmP.play()}catch(e){}}return {catch:function(){}}}if(mode==='yt'){if(yt&&yt.playVideo)yt.playVideo();return {catch:function(){}}}return v.play()},
+  pause:function(){if(mode==='vm'){if(vmP&&vmReadyF)try{vmP.pause().catch(function(){})}catch(e){}}else if(mode==='yt'){if(yt&&yt.pauseVideo)yt.pauseVideo()}else v.pause()},
   rate:function(r){if(mode==='file')v.playbackRate=r}
 };
-function ytId(u){u=String(u).trim();var m=u.match(/(?:youtu\.be\/|v=|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/);return m?m[1]:(/^[A-Za-z0-9_-]{11}$/.test(u)?u:null)}
+function srcMode(m){
+  var old=mode;mode=m;
+  if(old==='yt'&&m!=='yt'){try{if(yt&&yt.pauseVideo)yt.pauseVideo()}catch(e){}clearTimeout(ytTimer)}
+  if(old==='vm'&&m!=='vm'){try{if(vmP)vmP.pause().catch(function(){})}catch(e){}}
+  $('ytWrap').hidden=m!=='yt';$('vmWrap').hidden=m!=='vm';v.style.display=(m==='yt'||m==='vm')?'none':'';
+  if(m!=='file'){try{v.pause()}catch(e){}}
+}
+function ytId(u){u=String(u).trim();if(/^[A-Za-z0-9_-]{11}$/.test(u))return u;if(!/^(https?:\/\/)?([a-z0-9-]+\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(u))return null;var m=u.match(/(?:youtu\.be\/|[?&]v=|shorts\/|embed\/|live\/)([A-Za-z0-9_-]{11})/);return m?m[1]:null}
 function ytHash(id){var h=7;for(var i=0;i<id.length;i++)h=(h*31+id.charCodeAt(i))%1000003;return h}
 var ytTry=0,ytTimer=null,ytOK=false;
 window.onYouTubeIframeAPIReady=function(){ytReady=true;if(ytPend)loadYT(ytPend.id,true)};
 function ytMsg(t){var em=$('empty');em.hidden=false;em.innerHTML='<span>▶️</span>'+t;$('ytWrap').style.visibility='hidden'}
-function ytCodeMsg(c){return c===101||c===150?'This video’s owner doesn’t allow it to play on other sites. Try a different video (music videos often block this).':c===100?'That video wasn’t found. It may be private or deleted.':c===2?'That YouTube link doesn’t look right.':c===153?'YouTube refused to start the player. Open the site from its normal https:// address.':'YouTube couldn’t play this video (error '+c+').'}
+function ytCodeMsg(c){return c===101||c===150?'This video’s owner doesn’t allow it to play on other sites. Try a different upload of it, a Vimeo link, a direct .mp4 link, or choose a file you both have.':c===100?'That video wasn’t found. It may be private or deleted.':c===2?'That YouTube link doesn’t look right.':c===153?'YouTube refused to start the player. Open the site from its normal https:// address.':'YouTube couldn’t play this video (error '+c+').'}
 function ytReset(){try{if(yt&&yt.destroy)yt.destroy()}catch(e){}yt=null;$('ytWrap').innerHTML='<div id="ytp"></div>'}
 function ytMake(id,nocookie){
   var o={width:'100%',height:'100%',videoId:id,playerVars:{playsinline:1,rel:0,modestbranding:1,enablejsapi:1,origin:location.origin},events:{
@@ -1004,7 +1014,7 @@ function ytMake(id,nocookie){
   try{yt=new YT.Player('ytp',o)}catch(e){ytMsg('YouTube couldn’t start: '+(e&&e.message||e))}
 }
 function loadYT(id,remote){
-  mode='yt';ytPend={id:id,remote:remote};ytOK=false;ytTry=0;$('ytWrap').hidden=false;v.style.display='none';
+  srcMode('yt');ytPend={id:id,remote:remote};ytOK=false;ytTry=0;
   me.file={name:'▶ YouTube video',size:ytHash(id)};me.ready=false;vErr='';updatePills();
   if(!remote){send({type:'yt',id:id},1);send({type:'ready',ready:false,file:me.file})}
   ytMsg('Loading YouTube…');clearTimeout(ytTimer);
@@ -1018,7 +1028,53 @@ function loadYT(id,remote){
   else{ytReset();ytMake(id,false)}
 }
 $('ytBtn').onclick=function(){$('ytRow').hidden=!$('ytRow').hidden};
-function ytGo(){var id=ytId($('ytUrl').value);if(!id){toast('That doesn’t look like a YouTube link');return}loadYT(id,false);$('ytRow').hidden=true}
+function vmUrl(u){var m=String(u).match(/vimeo\.com\/(?:video\/|channels\/[^/]+\/|groups\/[^/]+\/videos\/)?(\d{5,12})(?:\/([a-z0-9]{6,12}))?/i);return m?'https://vimeo.com/'+m[1]+(m[2]?'/'+m[2]:''):null}
+var LINK_MSG='Couldn’t play that link. It must be a direct video file link (like …/movie.mp4 or …/clip.webm) that starts with https:// and allows other sites to play it.';
+function loadLink(u,remote){
+  srcMode('file');linkMode=true;curSrc=u;var host='';try{host=new URL(u).hostname}catch(e){}
+  me.file=null;me.ready=false;vErr='';pending={name:'🌐 '+host,size:ytHash(u)};
+  var em=$('empty');em.hidden=false;em.innerHTML='<span>⏳</span>Loading video…';
+  if(v.dataset.url&&v.dataset.url!=='link'){try{URL.revokeObjectURL(v.dataset.url)}catch(e){}}
+  v.dataset.url='link';v.preload='auto';v.src=u;v.load();updatePills();
+  if(!remote){send({type:'vid',k:'link',u:u},1);send({type:'ready',ready:false,file:null})}
+}
+function vmMsg(t){var em=$('empty');em.hidden=false;em.innerHTML='<span>▶️</span>'+t;$('vmWrap').style.visibility='hidden'}
+function loadVimeo(u,remote){
+  srcMode('vm');curSrc=u;vmReadyF=false;vmPlaying=false;vmT=0;vmAt=Date.now();
+  me.file={name:'▶ Vimeo video',size:ytHash(u)};me.ready=false;vErr='';updatePills();
+  if(!remote){send({type:'vid',k:'vimeo',u:u},1);send({type:'ready',ready:false,file:me.file})}
+  vmMsg('Loading Vimeo…');clearTimeout(ytTimer);
+  ytTimer=setTimeout(function(){if(!vmReadyF)vmMsg('Vimeo is taking a long time to load. An ad blocker or privacy setting may be blocking it, or this video may be private.')},10000);
+  if(!(window.Vimeo&&Vimeo.Player)){
+    if(!document.getElementById('vmapi')){var t=document.createElement('script');t.id='vmapi';t.src='https://player.vimeo.com/api/player.js';t.onload=function(){if(mode==='vm'&&curSrc)loadVimeo(curSrc,true)};t.onerror=function(){vmMsg('Vimeo could not be reached. An ad blocker or privacy setting may be blocking it.')};document.head.appendChild(t)}
+    return;
+  }
+  try{if(vmP)vmP.destroy()}catch(e){}
+  $('vmWrap').innerHTML='<div id="vmp"></div>';
+  try{
+    vmP=new Vimeo.Player('vmp',{url:vmUrl(u)});
+    vmP.on('loaded',function(){vmReadyF=true;clearTimeout(ytTimer);$('empty').hidden=true;$('vmWrap').style.visibility='';status('▶️ Vimeo is ready')});
+    vmP.on('play',function(){vmPlaying=true;vmAt=Date.now();cmd()});
+    vmP.on('pause',function(d){vmPlaying=false;if(d&&typeof d.seconds==='number')vmT=d.seconds;vmAt=Date.now();cmd()});
+    vmP.on('seeked',function(d){if(d&&typeof d.seconds==='number')vmT=d.seconds;vmAt=Date.now();cmd()});
+    vmP.on('timeupdate',function(d){if(d&&typeof d.seconds==='number'){vmT=d.seconds;vmAt=Date.now()}});
+    vmP.on('error',function(e){clearTimeout(ytTimer);vmMsg((e&&e.message)||'Vimeo couldn’t play this video. It may be private or not allowed here.')});
+  }catch(e){vmMsg('Vimeo couldn’t start: '+(e&&e.message||e))}
+}
+function vidRecv(d){
+  if(typeof d.u!=='string'||d.u.length>500||!/^https:\/\//i.test(d.u))return;
+  var host='';try{host=new URL(d.u).hostname}catch(e){return}
+  if(d.k==='vimeo'){if(vmUrl(d.u)){toast('▶️ '+them.name+' picked a Vimeo video');loadVimeo(d.u,true)}}
+  else if(d.k==='link'){if(window.confirm(them.name+' shared a video link from '+host+'. Load it?'))loadLink(d.u,true)}
+}
+function ytGo(){
+  var u=$('ytUrl').value.trim(),id=ytId(u);
+  if(id)loadYT(id,false);
+  else if(vmUrl(u))loadVimeo(vmUrl(u),false);
+  else if(/^https:\/\/\S+$/i.test(u)&&u.length<=500)loadLink(u,false);
+  else{toast('Paste a YouTube link, a Vimeo link, or a direct https:// video link');return}
+  $('ytRow').hidden=true;
+}
 $('ytGo').onclick=ytGo;$('ytUrl').addEventListener('keydown',function(e){if(e.key==='Enter')ytGo()});
 
 /* ---------- video sync ---------- */
@@ -1040,7 +1096,7 @@ function applyCmd(d){
   else{if(!P.paused())P.pause()}
 }
 function onHb(d){
-  var gp=!P.paused(),th=mode==='yt'?1.4:0.7;
+  var gp=!P.paused(),th=(mode==='yt'||mode==='vm')?1.4:0.7;
   if(d.p&&gp){
     mism=0;var diff=P.time()-(d.t+oneWay);
     if(Math.abs(diff)>th){ign();P.seek(d.t+oneWay+0.1);P.rate(1)}
@@ -1386,7 +1442,7 @@ function say(t){var e=$('say');e.textContent=t||PHR[Math.floor(Math.random()*PHR
 function sync(){send({type:'cafe',items:cafe.me})}
 function sendAv(){send({type:'av',c:av})}
 function sendDec(){send({type:'dec',d:dec})}
-function ytResend(){if(isHost&&mode==='yt'&&ytPend)send({type:'yt',id:ytPend.id},1)}
+function ytResend(){if(!isHost)return;if(mode==='yt'&&ytPend)send({type:'yt',id:ytPend.id},1);else if(mode==='vm'&&curSrc)send({type:'vid',k:'vimeo',u:curSrc},1);else if(mode==='file'&&linkMode&&curSrc)send({type:'vid',k:'link',u:curSrc},1)}
 function munch(id){var e=$(id);e.classList.remove('mn');void e.getBoundingClientRect();e.classList.add('mn')}
 function heart(k){var f=document.createElement('div');f.className='fl';f.textContent='⭐';f.style.left=(k==='me'?72:24)+'%';f.style.top='40%';$('cafeTbl').appendChild(f);setTimeout(function(){f.remove()},1500)}
 function drawCafe(){
@@ -1524,6 +1580,7 @@ function extra(d){
   if(d.type==='poll'){pollRecv(d);return true}
   if(d.type==='st'&&inSt(d.s)){setThSt(d.s);return true}
   if(d.type==='restore'&&Array.isArray(d.items)&&!cafe.me.length){cafe.me=d.items.filter(function(x){return Array.isArray(x)&&typeof x[0]==='string'&&x[0].length<=4&&typeof x[1]==='number'}).slice(0,6).map(function(x){return [x[0],Math.max(0,Math.min(2,x[1]))]});sync();drawCafe();return true}
+  if(d.type==='vid'){vidRecv(d);return true}
   if(d.type==='yt'&&typeof d.id==='string'&&/^[A-Za-z0-9_-]{11}$/.test(d.id)){loadYT(d.id,true);toast('▶️ '+them.name+' picked a YouTube video');return true}
   if(d.type==='g'&&d.st){
     var S=d.st;
@@ -2513,6 +2570,7 @@ function h3Recv(d){
   else if(d.k==='req'){h3All()}
 }
 h3Evts();h3UI();drawCat();paintAll();h3Val();h3PinsDraw();h3RoomChips();
+window.__wtx=function(d){return extra(d)};
 window.__h3dbg=function(){return {h3:h3,root:h3Root,house:h3House,objs:h3Objs,cam:h3Cam,sel:h3Sel,recv:h3Recv,r:h3R,sc:h3Sc,A3:A3,doors:h3Doors,use:h3Use,tap:h3HandleTap,mode:function(){return h3Mode},setMode:h3SetMode,path:h3Path,approach:h3Approach,find:h3Find,toggleDoor:h3ToggleDoor}};
 /* ---------- end home ---------- */
 
